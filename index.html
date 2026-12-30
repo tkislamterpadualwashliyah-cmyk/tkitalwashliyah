@@ -118,6 +118,10 @@ nav button:hover{filter:none;background:#ffffff80}
 nav button[aria-current=page]{background:#fff;color:#c2286a;box-shadow:0 2px 8px #8f1e5033}
 nav button:focus-visible{outline:2px solid #8f1e50;outline-offset:1px}
 @media(max-width:560px){nav{display:flex}nav button{flex:1}}
+dialog{border:3px solid var(--line);border-radius:24px;width:min(720px,94vw);padding:16px}
+dialog::backdrop{background:#4a203499}
+dialog img,dialog iframe{display:block;width:100%;border:0;margin:12px 0}
+dialog iframe{height:65vh}
 </style>
 </head>
 <body>
@@ -207,6 +211,7 @@ nav button:focus-visible{outline:2px solid #8f1e50;outline-offset:1px}
     </div>
   </section>
 </main>
+<dialog id="lihat"><div id="isiLihat"></div><button onclick="$('#lihat').close()">Tutup</button></dialog>
 <div id="toast" role="status"></div>
 <script src="config.js"></script>
 <script>
@@ -289,6 +294,46 @@ function formulir(d, admin) {
     return '<fieldset><legend>' + judul + '</legend>' + grid + (f.includes('Tanggal Lahir') ? '<div class="infoUsia" aria-live="polite"></div>' : '') + '</fieldset>';
   }).join('');
 }
+const JENIS = [['kk','Kartu Keluarga (KK)','Berkas KK'], ['akta','Akta kelahiran','Berkas Akta'], ['ktp','KTP orang tua/wali','Berkas KTP']];
+const pilihBerkas = (jenis, label, extra) => '<label>' + label + '<input type="file" accept="image/jpeg,image/png,application/pdf" data-jenis="' + jenis + '"' + (extra || '') + '></label>';
+const berkasPublik = () => '<fieldset><legend>Unggah berkas</legend><p>Foto yang jelas atau PDF, maksimal 3 MB per berkas. Boleh menyusul.</p><div class="grid">'
+  + JENIS.map(([j, l]) => pilihBerkas(j, l)).join('') + '</div></fieldset>';
+function berkasAdmin(r) {
+  if (!r.ID) return '<p>Simpan data dulu, lalu buka lagi untuk mengunggah KK, akta, dan KTP.</p>';
+  return '<fieldset><legend>Berkas</legend><div class="grid">' + JENIS.map(([j, l, kol]) => '<div>'
+    + pilihBerkas(j, l + (r[kol] ? ' (ganti)' : ' (belum ada)'), ' onchange="unggah(this,\'' + esc(r.ID) + '\')"')
+    + (r[kol] ? '<button type="button" onclick="lihat(\'' + esc(r.ID) + '\',\'' + j + '\')">Lihat</button>' : '') + '</div>').join('') + '</div></fieldset>';
+}
+const base64 = blob => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result.split(',')[1]); r.onerror = no; r.readAsDataURL(blob); });
+async function bacaBerkas(file) {
+  let blob = file;
+  // Foto HP dikecilkan dulu supaya unggahnya cepat
+  if (file.type.startsWith('image/')) {
+    const img = await createImageBitmap(file), k = Math.min(1, 1600 / Math.max(img.width, img.height));
+    const c = document.createElement('canvas'); c.width = img.width * k; c.height = img.height * k;
+    const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0, c.width, c.height);
+    blob = await new Promise(ok => c.toBlob(ok, 'image/jpeg', .82));
+  }
+  if (!['image/jpeg', 'application/pdf'].includes(blob.type) || blob.size > 3 * 1024 * 1024) { pesan(file.name + ': harus foto atau PDF, maksimal 3 MB.'); throw new Error('berkas ditolak'); }
+  return { tipe: blob.type, isi: await base64(blob) };
+}
+async function unggah(input, id) {
+  if (!input.files[0]) return;
+  input.disabled = true; pesan('Mengunggah berkas…');
+  try {
+    await api('adminUnggah', TOKEN, id, input.dataset.jenis, await bacaBerkas(input.files[0]));
+    pesan('Berkas tersimpan'); await muat(); edit(id);
+  } finally { input.disabled = false; }
+}
+async function lihat(id, jenis) {
+  pesan('Membuka berkas…');
+  const b = await api('adminBerkas', TOKEN, id, jenis);
+  const bytes = Uint8Array.from(atob(b.isi), c => c.charCodeAt(0));
+  const url = URL.createObjectURL(new Blob([bytes], {type: b.tipe}));
+  $('#isiLihat').innerHTML = '<h3>' + esc(b.nama) + '</h3>' + (b.tipe === 'application/pdf' ? '<iframe src="' + url + '" title="Berkas"></iframe>' : '<img src="' + url + '" alt="Berkas murid">')
+    + '<p><a href="' + url + '" download="' + esc(b.nama) + '">Unduh berkas</a></p>';
+  $('#lihat').showModal();
+}
 function pasangUsia(form, tahun) {
   const tgl = form.querySelector('[name="Tanggal Lahir"]'), box = form.querySelector('.infoUsia');
   const f = () => {
@@ -304,7 +349,10 @@ async function kirim(e) {
   e.preventDefault();
   const d = ambil(e.target), j = d.jebakan; delete d.jebakan;
   const btn = $('#btnKirim'); btn.disabled = true; btn.textContent = 'Mengirim…';
-  try { await api('daftar', d, j); e.target.reset(); pasangUsia(e.target, CFG.tahun); e.target.hidden = true; $('#sukses').hidden = false; scrollTo(0,0); }
+  try {
+    const berkas = {};
+    for (const el of e.target.querySelectorAll('input[type=file]')) if (el.files[0]) berkas[el.dataset.jenis] = await bacaBerkas(el.files[0]);
+    await api('daftar', d, j, berkas); e.target.reset(); pasangUsia(e.target, CFG.tahun); e.target.hidden = true; $('#sukses').hidden = false; scrollTo(0,0); }
   finally { btn.disabled = false; btn.textContent = 'Kirim pendaftaran'; }
 }
 
@@ -315,7 +363,7 @@ async function masuk(e) {
   try { TOKEN = await api('login', f.u.value.trim(), f.p.value); } finally { btn.disabled = false; }
   f.reset(); f.hidden = true; $('#panel').hidden = false; muat();
 }
-function tampilLogin() { TOKEN = ''; DATA.rows = []; $('#daftarKelas').innerHTML = ''; $('#formEdit').innerHTML = ''; $('#formEdit').hidden = true; $('#panel').hidden = true; $('#formLogin').hidden = false; }
+function tampilLogin() { $('#lihat').close(); $('#isiLihat').innerHTML = ''; TOKEN = ''; DATA.rows = []; $('#daftarKelas').innerHTML = ''; $('#formEdit').innerHTML = ''; $('#formEdit').hidden = true; $('#panel').hidden = true; $('#formLogin').hidden = false; }
 async function keluar() { await api('logout', TOKEN); tampilLogin(); }
 const kelasDari = r => r.Kelas || r['Rombel Saat Ini'] || saran(r['Tanggal Lahir'], DATA.tahun) || 'Tanpa kelas';
 async function muat() {
@@ -338,15 +386,15 @@ function gambar() {
   const g = {}; rows.forEach(r => (g[kelasDari(r)] = g[kelasDari(r)] || []).push(r));
   const baris = (r, i) => {
     const u = teks(usia(r['Tanggal Lahir'], new Date())), id = esc(r.ID);
-    return '<tr><td>'+(i+1)+'</td><td><b>'+esc(r.Nama)+'</b><span class="sub">'+esc(r.JK)+', '+u+', '+esc(r.Status)+'<br>NISN '+esc(r.NISN||'belum ada')+'</span></td>'
-      + [r.JK, u, r.NIPD||'-', r.NISN||'-', r.Status].map(v => '<td class="wide">'+esc(v)+'</td>').join('')
+    return '<tr><td>'+(i+1)+'</td><td><b>'+esc(r.Nama)+'</b><span class="sub">'+esc(r.JK)+', '+u+', '+esc(r.Status)+'<br>NISN '+esc(r.NISN||'belum ada')+', berkas '+JENIS.filter(j => r[j[2]]).length+'/3</span></td>'
+      + [r.JK, u, r.NIPD||'-', r.NISN||'-', r.Status, JENIS.filter(j => r[j[2]]).length + '/3'].map(v => '<td class="wide">'+esc(v)+'</td>').join('')
       + '<td class="act"><button class="link" onclick="edit(\''+id+'\')">Ubah</button><button class="link danger" onclick="hapus(\''+id+'\')">Hapus</button></td></tr>';
   };
   const kosong = DATA.rows.length ? 'Tidak ada murid yang cocok. Ubah pencarian atau filter kelas dan status.'
     : 'Belum ada murid. Pendaftaran yang masuk akan tampil di sini, atau pakai tombol Tambah murid.';
   $('#daftarKelas').innerHTML = Object.keys(g).sort().map(k =>
     '<div class="kelas"><h3>'+esc(k)+' ('+g[k].length+' murid)</h3><table><tr><th>No</th><th>Nama</th>'
-    + ['JK','Usia','NIPD','NISN','Status'].map(h => '<th class="wide">'+h+'</th>').join('') + '<th></th></tr>'
+    + ['JK','Usia','NIPD','NISN','Status','Berkas'].map(h => '<th class="wide">'+h+'</th>').join('') + '<th></th></tr>'
     + g[k].map(baris).join('') + '</table></div>').join('') || '<p class="empty">'+kosong+'</p>';
 }
 function edit(id) {
@@ -355,7 +403,7 @@ function edit(id) {
   const kl = [...new Set([''].concat(DATA.kelas, r.Kelas||''))];
   f.innerHTML = '<h2 style="margin-top:16px">'+(r.ID?'Ubah data: '+esc(r.Nama):'Tambah murid')+'</h2><input type="hidden" name="ID" value="'+esc(r.ID||'')+'">'
     + '<div class="grid"><label>Kelas<select name="Kelas">'+opsi(kl, r.Kelas||'')+'</select></label><label>Status<select name="Status">'+opsi(['Pendaftar','Aktif','Lulus/Keluar'], r.Status)+'</select></label></div>'
-    + formulir(r, true) + '<p><button class="main">Simpan data</button> <button type="button" onclick="$(\'#formEdit\').hidden=true">Batal</button></p>';
+    + formulir(r, true) + berkasAdmin(r) + '<p><button class="main">Simpan data</button> <button type="button" onclick="$(\'#formEdit\').hidden=true">Batal</button></p>';
   f.hidden = false; pasangUsia(f, DATA.tahun); f.scrollIntoView({behavior:'smooth'});
 }
 async function simpan(e) { e.preventDefault(); await api('adminSimpan', TOKEN, ambil(e.target)); e.target.hidden = true; pesan('Tersimpan'); muat(); }
@@ -376,7 +424,7 @@ function unduh() {
 }
 
 api('getConfig').then(c => {
-  CFG = c; $('#isiDaftar').innerHTML = formulir({}, false); pasangUsia($('#formDaftar'), c.tahun); $('#btnKirim').disabled = false;
+  CFG = c; $('#isiDaftar').innerHTML = formulir({}, false) + berkasPublik(); pasangUsia($('#formDaftar'), c.tahun); $('#btnKirim').disabled = false;
 }).catch(e => { $('#isiDaftar').innerHTML = '<p>Formulir gagal dimuat. Penyebab: ' + esc(e.message === 'Failed to fetch' ? 'server Apps Script tidak bisa dihubungi. Cek URL di config.js dan akses deployment (harus Siapa saja).' : e.message) + '</p>'; });
 </script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
