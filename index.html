@@ -126,6 +126,11 @@ dialog iframe{height:65vh}
 .data dt{font-size:.85rem;color:var(--mute)}
 .data dd{margin:0;font-weight:600;overflow-wrap:anywhere}
 dialog>button{position:sticky;bottom:0;margin-top:12px}
+.cek{display:flex;gap:8px;align-items:flex-start;font-weight:400;min-height:32px}
+.bagian{border-top:2px dashed var(--line);padding:10px 0}
+.bagian summary{font-size:1rem}
+.guru{margin:0 0 8px}
+td select{max-width:230px;margin-top:6px}
 </style>
 </head>
 <body>
@@ -221,7 +226,7 @@ dialog>button{position:sticky;bottom:0;margin-top:12px}
 <script>
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let CFG, TOKEN = '', DATA = {rows:[], kelas:[], tahun:0};
+let DAFTAR_KELAS = [], CFG, TOKEN = '', DATA = {rows:[], kelas:[], tahun:0};
 
 async function api(fn, ...args) {
   try {
@@ -349,7 +354,7 @@ function lihatData(id) {
     return ada.length ? '<h3>' + judul + '</h3><dl class="data">' + ada.map(k => '<div><dt>' + esc(k.split(' - ')[1] || k) + '</dt><dd>' + esc(r[k]) + '</dd></div>').join('') + '</dl>' : '';
   }).join('');
   $('#isiLihat').innerHTML = '<h2>' + esc(r.Nama) + '</h2><p>' + esc(kelasDari(r)) + ', ' + esc(r.Status) + ', usia ' + teks(usia(r['Tanggal Lahir'], new Date())) + '</p>' + bagian
-    + '<h2>Berkas</h2>' + JENIS.map(([j, l, kol]) => '<div id="b-' + j + '"><h3>' + l + '</h3><p>' + (r[kol] ? 'Memuat berkas…' : 'Belum diunggah.') + '</p></div>').join('');
+    + '<h3>Guru kelas</h3><p>Wali kelas: ' + esc(guruDari(kelasDari(r)).wali || 'belum diisi') + '<br>Pendamping: ' + esc(guruDari(kelasDari(r)).pendamping || 'belum diisi') + '</p><h2>Berkas</h2>' + JENIS.map(([j, l, kol]) => '<div id="b-' + j + '"><h3>' + l + '</h3><p>' + (r[kol] ? 'Memuat berkas…' : 'Belum diunggah.') + '</p></div>').join('');
   $('#lihat').showModal();
   $('#lihat').scrollTop = 0;
   JENIS.filter(j => r[j[2]]).forEach(async ([j, l]) => {
@@ -411,16 +416,21 @@ function gambar() {
   $('#stats').innerHTML = [[DATA.rows.length, 'murid'], [n(r => r.Status==='Pendaftar'), 'pendaftar baru'], [n(r => r.Status==='Aktif'), 'aktif'], [n(r => !r.NISN), 'belum ada NISN']]
     .map(([a,b]) => '<span><b>'+a+'</b>'+b+'</span>').join('');
   const g = {}; rows.forEach(r => (g[kelasDari(r)] = g[kelasDari(r)] || []).push(r));
+  if (!q && !fs) DATA.kelas.filter(k => !fk || k === fk).forEach(k => g[k] = g[k] || []);
+  DAFTAR_KELAS = [...new Set(DATA.kelas.concat(DATA.rows.map(kelasDari)))].filter(k => !['Belum cukup umur', 'Di atas usia TK', 'Tanpa kelas'].includes(k));
+  const guru = k => { const x = guruDari(k), i = DAFTAR_KELAS.indexOf(k);
+    return i < 0 ? '' : '<p class="guru">Wali kelas: <b>' + esc(x.wali || 'belum diisi') + '</b>. Pendamping: <b>' + esc(x.pendamping || 'belum diisi') + '</b>. <button class="link" onclick="aturGuru(' + i + ')">Atur</button></p>'; };
   const baris = (r, i) => {
     const u = teks(usia(r['Tanggal Lahir'], new Date())), id = esc(r.ID);
-    return '<tr><td>'+(i+1)+'</td><td><b>'+esc(r.Nama)+'</b><span class="sub">'+esc(r.JK)+', '+u+', '+esc(r.Status)+'<br>NISN '+esc(r.NISN||'belum ada')+', berkas '+JENIS.filter(j => r[j[2]]).length+'/3</span></td>'
+    return '<tr><td>'+(i+1)+'</td><td><b>'+esc(r.Nama)+'</b><span class="sub">'+esc(r.JK)+', '+u+', '+esc(r.Status)+'<br>NISN '+esc(r.NISN||'belum ada')+', berkas '+JENIS.filter(j => r[j[2]]).length+'/3</span>'
+      + '<select aria-label="Kelas '+esc(r.Nama)+'" onchange="pindahKelas(this,\''+id+'\')">' + [''].concat(DAFTAR_KELAS).map(k => '<option value="'+esc(k)+'"'+(k === (r.Kelas||'') ? ' selected' : '')+'>'+esc(k || 'Otomatis (' + (r['Rombel Saat Ini'] || saran(r['Tanggal Lahir'], DATA.tahun) || 'tanpa kelas') + ')')+'</option>').join('') + '</select></td>'
       + [r.JK, u, r.NIPD||'-', r.NISN||'-', r.Status, JENIS.filter(j => r[j[2]]).length + '/3'].map(v => '<td class="wide">'+esc(v)+'</td>').join('')
       + '<td class="act"><button class="link" onclick="lihatData(\''+id+'\')">Lihat</button><button class="link" onclick="edit(\''+id+'\')">Ubah</button><button class="link danger" onclick="hapus(\''+id+'\')">Hapus</button></td></tr>';
   };
   const kosong = DATA.rows.length ? 'Tidak ada murid yang cocok. Ubah pencarian atau filter kelas dan status.'
     : 'Belum ada murid. Pendaftaran yang masuk akan tampil di sini, atau pakai tombol Tambah murid.';
   $('#daftarKelas').innerHTML = Object.keys(g).sort().map(k =>
-    '<div class="kelas"><h3>'+esc(k)+' ('+g[k].length+' murid)</h3><table><tr><th>No</th><th>Nama</th>'
+    '<div class="kelas"><h3>'+esc(k)+' ('+g[k].length+' murid)</h3>'+guru(k)+'<table><tr><th>No</th><th>Nama</th>'
     + ['JK','Usia','NIPD','NISN','Status','Berkas'].map(h => '<th class="wide">'+h+'</th>').join('') + '<th></th></tr>'
     + g[k].map(baris).join('') + '</table></div>').join('') || '<p class="empty">'+kosong+'</p>';
 }
@@ -441,13 +451,53 @@ async function hapus(id) {
 }
 async function simpanSet() { await api('adminPengaturan', TOKEN, $('#sKelas').value, $('#sTahun').value); pesan('Pengaturan tersimpan'); muat(); }
 async function gantiPass() { await api('adminPassword', TOKEN, $('#sPass').value); $('#sPass').value=''; pesan('Password diganti'); }
+const guruDari = k => (DATA.guru || {})[k] || {};
+const TAMBAHAN = [['Kelas', r => kelasDari(r)], ['Wali Kelas', r => guruDari(kelasDari(r)).wali], ['Pendamping Kelas', r => guruDari(kelasDari(r)).pendamping],
+  ['Status', r => r.Status], ['Usia', r => teks(usia(r['Tanggal Lahir'], new Date()))]];
+const centang = (nilai, label, on) => '<label class="cek"><input type="checkbox" value="' + esc(nilai) + '"' + (on ? ' checked' : '') + '> ' + esc(label) + '</label>';
 function unduh() {
+  const bagian = [['Kelas & status', TAMBAHAN.map(x => x[0])]].concat(GRUP.map(([judul, isi]) =>
+    [judul, (typeof isi === 'string' ? CFG.fields.filter(k => k.startsWith(isi)) : isi).filter(k => k !== 'Nama')]));
+  const kelas = [...$('#fKelas').options].map(o => o.outerHTML).join('');
+  $('#isiLihat').innerHTML = '<h2>Unduh data Excel</h2><p>No dan Nama selalu ikut. Pilih bagian lainnya.</p><label>Kelas<select id="uKelas">' + kelas + '</select></label>'
+    + '<p><button type="button" onclick="semuaCek(true)">Pilih semua</button> <button type="button" onclick="semuaCek(false)">Kosongkan</button></p>'
+    + bagian.map(([judul, kolom], i) => '<div class="bagian"><label class="cek"><input type="checkbox" class="induk" onchange="cekBagian(this)"' + (i < 2 ? ' checked' : '') + '> <b>' + judul + '</b></label>'
+      + '<details><summary>Pilih per kolom</summary><div class="grid">' + kolom.map(k => centang(k, k, i < 2)).join('') + '</div></details></div>').join('')
+    + '<p><button type="button" class="main" onclick="buatExcel()">Unduh sekarang</button></p>';
+  $('#uKelas').value = $('#fKelas').value;
+  $('#lihat').showModal();
+  $('#lihat').scrollTop = 0;
+}
+const cekBagian = el => el.closest('.bagian').querySelectorAll('details input').forEach(i => i.checked = el.checked);
+const semuaCek = on => $('#isiLihat').querySelectorAll('input[type=checkbox]').forEach(i => i.checked = on);
+function buatExcel() {
   if (!window.XLSX) return pesan('Pustaka Excel belum termuat. Cek internet.');
-  const head = ['No'].concat(CFG.fields, 'Kelas', 'Status');
-  const rows = DATA.rows.map((r,i) => [i+1].concat(CFG.fields.map(k => r[k]||''), kelasDari(r), r.Status));
+  const pilih = [...$('#isiLihat').querySelectorAll('details input:checked')].map(i => i.value), kelas = $('#uKelas').value;
+  const ambilNilai = k => (TAMBAHAN.find(x => x[0] === k) || [k, r => r[k]])[1];
+  const murid = DATA.rows.filter(r => !kelas || kelasDari(r) === kelas).sort((a,b) => kelasDari(a).localeCompare(kelasDari(b)) || a.Nama.localeCompare(b.Nama));
+  if (!murid.length) return pesan('Tidak ada murid di kelas itu.');
+  const isi = murid.map((r,i) => [i+1, r.Nama].concat(pilih.map(k => ambilNilai(k)(r) || '')));
   const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([head].concat(rows)), 'Data Pokok');
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['No','Nama'].concat(pilih)].concat(isi)), 'Data Pokok');
   XLSX.writeFile(wb, 'data-pokok-tk.xlsx');
+  $('#lihat').close();
+}
+async function pindahKelas(el, id) {
+  $('#formEdit').hidden = true;
+  el.disabled = true;
+  try { await api('adminKelas', TOKEN, id, el.value); pesan('Kelas diperbarui'); } finally { await muat(); }
+}
+function aturGuru(i) {
+  const k = DAFTAR_KELAS[i], g = guruDari(k);
+  $('#isiLihat').innerHTML = '<h2>' + esc(k) + '</h2><form onsubmit="simpanGuru(event,' + i + ')"><p><label>Nama wali kelas<input name="wali" value="' + esc(g.wali) + '"></label></p>'
+    + '<p><label>Nama pendamping kelas<input name="pendamping" value="' + esc(g.pendamping) + '"></label></p><button class="main">Simpan</button></form>';
+  $('#lihat').showModal();
+}
+async function simpanGuru(e, i) {
+  e.preventDefault();
+  const f = e.target;
+  await api('adminGuru', TOKEN, DAFTAR_KELAS[i], f.wali.value, f.pendamping.value);
+  $('#lihat').close(); pesan('Wali kelas tersimpan'); muat();
 }
 
 api('getConfig').then(c => {
