@@ -122,6 +122,10 @@ dialog{border:3px solid var(--line);border-radius:24px;width:min(720px,94vw);pad
 dialog::backdrop{background:#4a203499}
 dialog img,dialog iframe{display:block;width:100%;border:0;margin:12px 0}
 dialog iframe{height:65vh}
+.data{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(200px,100%),1fr));gap:10px 18px;margin:0 0 8px}
+.data dt{font-size:.85rem;color:var(--mute)}
+.data dd{margin:0;font-weight:600;overflow-wrap:anywhere}
+dialog>button{position:sticky;bottom:0;margin-top:12px}
 </style>
 </head>
 <body>
@@ -325,14 +329,37 @@ async function unggah(input, id) {
     pesan('Berkas tersimpan'); await muat(); edit(id);
   } finally { input.disabled = false; }
 }
-async function lihat(id, jenis) {
-  pesan('Membuka berkas…');
+async function ambilBerkas(id, jenis) {
   const b = await api('adminBerkas', TOKEN, id, jenis);
   const bytes = Uint8Array.from(atob(b.isi), c => c.charCodeAt(0));
   const url = URL.createObjectURL(new Blob([bytes], {type: b.tipe}));
-  $('#isiLihat').innerHTML = '<h3>' + esc(b.nama) + '</h3>' + (b.tipe === 'application/pdf' ? '<iframe src="' + url + '" title="Berkas"></iframe>' : '<img src="' + url + '" alt="Berkas murid">')
+  return '<h3>' + esc(b.nama) + '</h3>' + (b.tipe === 'application/pdf' ? '<iframe src="' + url + '" title="Berkas"></iframe>' : '<img src="' + url + '" alt="Berkas murid">')
     + '<p><a href="' + url + '" download="' + esc(b.nama) + '">Unduh berkas</a></p>';
+}
+async function lihat(id, jenis) {
+  pesan('Membuka berkas…');
+  $('#isiLihat').innerHTML = await ambilBerkas(id, jenis);
   $('#lihat').showModal();
+}
+function lihatData(id) {
+  const r = DATA.rows.find(x => x.ID === id);
+  const bagian = GRUP.map(([judul, isi]) => {
+    const f = typeof isi === 'string' ? CFG.fields.filter(k => k.startsWith(isi)) : isi;
+    const ada = f.filter(k => r[k]);
+    return ada.length ? '<h3>' + judul + '</h3><dl class="data">' + ada.map(k => '<div><dt>' + esc(k.split(' - ')[1] || k) + '</dt><dd>' + esc(r[k]) + '</dd></div>').join('') + '</dl>' : '';
+  }).join('');
+  $('#isiLihat').innerHTML = '<h2>' + esc(r.Nama) + '</h2><p>' + esc(kelasDari(r)) + ', ' + esc(r.Status) + ', usia ' + teks(usia(r['Tanggal Lahir'], new Date())) + '</p>' + bagian
+    + '<h2>Berkas</h2>' + JENIS.map(([j, l, kol]) => '<div id="b-' + j + '"><h3>' + l + '</h3><p>' + (r[kol] ? 'Memuat berkas…' : 'Belum diunggah.') + '</p></div>').join('');
+  $('#lihat').showModal();
+  $('#lihat').scrollTop = 0;
+  JENIS.filter(j => r[j[2]]).forEach(async ([j, l]) => {
+    const kotak = $('#b-' + j);
+    try {
+      const html = await ambilBerkas(id, j);
+      // Abaikan hasil yang datang setelah tampilan murid ini sudah diganti
+      if (kotak.isConnected) kotak.innerHTML = '<h3>' + l + '</h3>' + html.replace(/^<h3>.*?<\/h3>/, '');
+    } catch (e) { if (kotak.isConnected) kotak.innerHTML = '<h3>' + l + '</h3><p>Gagal dimuat. Tutup lalu buka lagi.</p>'; }
+  });
 }
 function pasangUsia(form, tahun) {
   const tgl = form.querySelector('[name="Tanggal Lahir"]'), box = form.querySelector('.infoUsia');
@@ -388,7 +415,7 @@ function gambar() {
     const u = teks(usia(r['Tanggal Lahir'], new Date())), id = esc(r.ID);
     return '<tr><td>'+(i+1)+'</td><td><b>'+esc(r.Nama)+'</b><span class="sub">'+esc(r.JK)+', '+u+', '+esc(r.Status)+'<br>NISN '+esc(r.NISN||'belum ada')+', berkas '+JENIS.filter(j => r[j[2]]).length+'/3</span></td>'
       + [r.JK, u, r.NIPD||'-', r.NISN||'-', r.Status, JENIS.filter(j => r[j[2]]).length + '/3'].map(v => '<td class="wide">'+esc(v)+'</td>').join('')
-      + '<td class="act"><button class="link" onclick="edit(\''+id+'\')">Ubah</button><button class="link danger" onclick="hapus(\''+id+'\')">Hapus</button></td></tr>';
+      + '<td class="act"><button class="link" onclick="lihatData(\''+id+'\')">Lihat</button><button class="link" onclick="edit(\''+id+'\')">Ubah</button><button class="link danger" onclick="hapus(\''+id+'\')">Hapus</button></td></tr>';
   };
   const kosong = DATA.rows.length ? 'Tidak ada murid yang cocok. Ubah pencarian atau filter kelas dan status.'
     : 'Belum ada murid. Pendaftaran yang masuk akan tampil di sini, atau pakai tombol Tambah murid.';
