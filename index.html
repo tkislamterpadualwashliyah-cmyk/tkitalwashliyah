@@ -377,7 +377,7 @@ function unduh() {
 
 api('getConfig').then(c => {
   CFG = c; $('#isiDaftar').innerHTML = formulir({}, false); pasangUsia($('#formDaftar'), c.tahun); $('#btnKirim').disabled = false;
-}).catch(() => { $('#isiDaftar').innerHTML = '<p>Formulir gagal dimuat. Periksa koneksi internet, lalu buka ulang halaman ini.</p>'; });
+}).catch(e => { $('#isiDaftar').innerHTML = '<p>Formulir gagal dimuat. Penyebab: ' + esc(e.message === 'Failed to fetch' ? 'server Apps Script tidak bisa dihubungi. Cek URL di config.js dan akses deployment (harus Siapa saja).' : e.message) + '</p>'; });
 </script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 </body>
